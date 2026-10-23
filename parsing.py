@@ -5,9 +5,16 @@ For each format, this code extracts the largest HTML table from the response.
 from html import escape
 import json
 import os
+import re
 from typing import Any
 
 from convert import html_to_numpy
+
+
+_CU_INLINE_STYLE_TAGS = re.compile(
+    r"</?(?:strong|em|del|s|strike|sup|sub)(?=[\s/>])[^>]*>",
+    re.IGNORECASE,
+)
 
 
 def _content_understanding_table_to_html(table: dict[str, Any]) -> str:
@@ -18,7 +25,8 @@ def _content_understanding_table_to_html(table: dict[str, Any]) -> str:
         for attribute, key in (("rowspan", "rowSpan"), ("colspan", "columnSpan")):
             if cell.get(key, 1) > 1:
                 attributes += f' {attribute}="{cell[key]}"'
-        content = escape(cell.get("content", "").replace("\n", " "))
+        content = _CU_INLINE_STYLE_TAGS.sub("", cell.get("content", ""))
+        content = escape(content.replace("\n", " "))
         rows[cell["rowIndex"]].append(f"<{tag}{attributes}>{content}</{tag}>")
     return "<table>" + "".join(
         "<tr>" + "".join(row) + "</tr>" for row in rows
