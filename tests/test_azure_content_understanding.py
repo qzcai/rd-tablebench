@@ -89,6 +89,24 @@ class AzureContentUnderstandingTests(unittest.TestCase):
             ):
                 analyze(Path("case.pdf"), "prebuilt-layout")
 
+    def test_analyze_forwards_configured_api_version(self):
+        client = Mock()
+        client.begin_analyze_binary.return_value.result.return_value.as_dict.return_value = {}
+        factory = Mock(return_value=client)
+        with tempfile.TemporaryDirectory() as directory:
+            pdf = Path(directory) / "case.pdf"
+            pdf.write_bytes(b"pdf")
+            with (
+                patch.dict(os.environ, {
+                    "AZURE_CONTENT_UNDERSTANDING_ENDPOINT": "https://example.test",
+                    "AZURE_CONTENT_UNDERSTANDING_KEY": "key",
+                    "AZURE_CONTENT_UNDERSTANDING_API_VERSION": "2026-01-01-preview",
+                }, clear=True),
+                patch.dict(sys.modules, self._sdk_modules(factory, Mock())),
+            ):
+                analyze(pdf, "prebuilt-layout")
+        self.assertEqual(factory.call_args.kwargs, {"api_version": "2026-01-01-preview"})
+
     def test_analyze_rejects_non_object_response(self):
         sdk_result = Mock()
         sdk_result.as_dict.return_value = []

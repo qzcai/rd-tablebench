@@ -1,4 +1,7 @@
-"""Azure Content Understanding provider for RD-TableBench."""
+"""Azure Content Understanding provider for RD-TableBench.
+
+AZURE_CONTENT_UNDERSTANDING_API_VERSION optionally overrides the SDK default.
+"""
 
 from __future__ import annotations
 
@@ -22,7 +25,12 @@ def analyze(input_path: Path, analyzer_id: str) -> dict[str, Any]:
     from azure.ai.contentunderstanding import ContentUnderstandingClient
     from azure.core.credentials import AzureKeyCredential
 
-    client = ContentUnderstandingClient(endpoint, AzureKeyCredential(key))
+    api_version = os.environ.get("AZURE_CONTENT_UNDERSTANDING_API_VERSION")
+    client = ContentUnderstandingClient(
+        endpoint,
+        AzureKeyCredential(key),
+        **({"api_version": api_version} if api_version else {}),
+    )
     binary_input = input_path.read_bytes()
     try:
         result = client.begin_analyze_binary(
