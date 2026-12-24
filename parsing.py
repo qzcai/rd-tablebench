@@ -8,12 +8,18 @@ import os
 import re
 from typing import Any
 
+from lxml import etree
+
 from convert import html_to_numpy
 
 
 _CU_INLINE_STYLE_TAGS = re.compile(
     r"</?(?:strong|em|del|s|strike|sup|sub)(?=[\s/>])[^>]*>",
     re.IGNORECASE,
+)
+_HTML_TABLE_BLOCK = re.compile(r"<table\b[\s\S]*?</table>", re.IGNORECASE)
+_PIPE_SEPARATOR_ROW = re.compile(
+    r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$|^\s*\|\s*:?-{3,}:?\s*\|\s*$"
 )
 
 
@@ -70,6 +76,74 @@ def parse_mistral_ocr_response(path: str) -> tuple[str | None, Any]:
         and str(table.get("format", "")).lower() == "html"
         and str(table.get("content", "")).strip()
     ]
+    if not tables:
+        return None, data
+    return max(tables, key=_mistral_table_rank), data
+
+
+def _split_pipe_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _pipe_table_to_html(lines: list[str]) -> str:
+    header_cells = _split_pipe_row(lines[0])
+    rows = [
+        "<tr>" + "".join(f"<th>{escape(cell)}</th>" for cell in header_cells) + "</tr>"
+    ]
+    for line in lines[2:]:
+        body_cells = _split_pipe_row(line)
+        rows.append(
+            "<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in body_cells) + "</tr>"
+        )
+    return "<table>" + "".join(rows) + "</table>"
+
+
+def _extract_markdown_tables(markdown: str) -> list[str]:
+    tables: list[str] = []
+    if "<table" in markdown.lower():
+        document = etree.HTML(markdown, parser=etree.HTMLParser())
+        if document is not None:
+            for element in document.xpath("//table[not(ancestor::table)]"):
+                html = etree.tostring(element, encoding="unicode", method="html").strip()
+                if html:
+                    tables.append(html)
+
+    without_html = _HTML_TABLE_BLOCK.sub("\n", markdown)
+    lines = without_html.splitlines()
+    index = 0
+    while index + 1 < len(lines):
+        if "|" in lines[index] and _PIPE_SEPARATOR_ROW.match(lines[index + 1]):
+            block = [lines[index], lines[index + 1]]
+            index += 2
+            while index < len(lines) and "|" in lines[index] and lines[index].strip():
+                block.append(lines[index])
+                index += 1
+            tables.append(_pipe_table_to_html(block))
+            continue
+        index += 1
+    return tables
+
+
+def parse_cohere_parse_response(path: str) -> tuple[str | None, Any]:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    tables: list[str] = []
+    for page in data.get("pages", []):
+        if not isinstance(page, dict):
+            continue
+        markdown = page.get("markdown")
+        content = (
+            markdown.get("content", "")
+            if isinstance(markdown, dict)
+            else markdown if isinstance(markdown, str) else ""
+        )
+        if content:
+            tables.extend(_extract_markdown_tables(content))
     if not tables:
         return None, data
     return max(tables, key=_mistral_table_rank), data
